@@ -32,7 +32,7 @@ curl -fsSL https://github.com/<OWNER>/<REPO>/releases/latest/download/install.sh
 sudo bongsu uninstall
 ```
 
-`install.sh`는 CPU 종류(amd64/arm64)를 보고 맞는 파일과 SHA256SUMS를 받아 체크섬을 확인한 뒤 `bongsu install`을 실행합니다. 체크섬이 다르면 아무것도 설치하지 않습니다. 릴리스는 `agent-v0.1.0` 같은 태그를 올리면 `.github/workflows/release-agent.yml`이 빌드해 올립니다. 로그인 없이 받으려면 리포가 공개여야 합니다.
+`install.sh`는 CPU 종류(amd64/arm64)를 보고 맞는 파일과 SHA256SUMS를 받아 체크섬을 확인한 뒤 `bongsu install`을 실행합니다. 체크섬이 다르면 아무것도 설치하지 않습니다. GitHub에서 릴리스를 만들어 공개하거나(태그 예: `agent-v0.1.0`) 그 태그를 push 하면 `.github/workflows/release-agent.yml`이 파일을 빌드해 릴리스에 붙입니다. 로그인 없이 받으려면 리포가 공개여야 합니다.
 
 ## 서버 한 대에 써 보기 (수신 서버 없이, 파일 모드)
 

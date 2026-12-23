@@ -1,7 +1,11 @@
-# 태그(agent-v*)를 올리면 에이전트를 빌드해 GitHub 릴리스에 올립니다.
-# 릴리스 파일: bongsu-linux-amd64, bongsu-linux-arm64, SHA256SUMS, install.sh
+# 에이전트를 빌드해 GitHub 릴리스에 올립니다.
+# 방법 1: GitHub 웹·앱에서 릴리스를 만들고(태그 예: agent-v0.1.0) 공개하면, 파일을 빌드해 그 릴리스에 붙입니다.
+# 방법 2: agent-v* 태그를 push 하면 릴리스를 새로 만들어 파일을 붙입니다.
+# 릴리스 파일: bongsu-linux-amd64, bongsu-linux-arm64, install.sh, SHA256SUMS
 name: release-agent
 on:
+  release:
+    types: [published]
   push:
     tags: ['agent-v*']
 permissions:
@@ -23,7 +27,13 @@ jobs:
           done
           sed "s#^BONGSU_REPO=.*#BONGSU_REPO=\"\${BONGSU_REPO:-${GITHUB_REPOSITORY}}\"#" install.sh > out/install.sh
           cd out && sha256sum bongsu-linux-* install.sh > SHA256SUMS
-      - name: Release
+      - name: Upload
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" agent/out/* --title "$GITHUB_REF_NAME" --notes "bongsu 릴리스"
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" agent/out/* --clobber
+          else
+            gh release create "$TAG" agent/out/* --title "$TAG" --notes "봉수(bongsu) 에이전트 $TAG"
+          fi
