@@ -43,17 +43,17 @@ func envOr(k, d string) string {
 }
 
 type Config struct {
-	ServerURL    string
-	Token        string
-	OutputDir    string
-	SendDocker   bool
-	DockerSocket string
-	MaxAgeHours  int
+	ServerURL   string
+	Token       string
+	OutputDir   string
+	SendDocker  bool
+	DockerRoot  string
+	MaxAgeHours int
 }
 
 // 설정 파일은 KEY=VALUE 만 읽습니다 (실행하지 않음).
 func loadConfig() (Config, error) {
-	c := Config{DockerSocket: "/var/run/docker.sock", MaxAgeHours: 24}
+	c := Config{DockerRoot: "/var/lib/docker", MaxAgeHours: 24}
 	b, err := os.ReadFile(confPath)
 	if err != nil {
 		return c, err
@@ -77,8 +77,8 @@ func loadConfig() (Config, error) {
 			c.OutputDir = v
 		case "SEND_DOCKER":
 			c.SendDocker = v == "yes" || v == "true"
-		case "DOCKER_SOCKET":
-			c.DockerSocket = v
+		case "DOCKER_ROOT":
+			c.DockerRoot = v
 		case "MAX_AGE_HOURS":
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {
 				c.MaxAgeHours = n
@@ -177,7 +177,7 @@ func cmdRun(force bool) error {
 		if err := send(c, body); err != nil {
 			return fmt.Errorf("전송 실패: %w", err)
 		}
-		logf("전송 완료: 패키지 %d개, 이미지 %d개", len(r.Packages), len(r.Images))
+		logf("전송 완료: 패키지 %d개, 컨테이너 %d개", len(r.Packages), len(r.Containers))
 	}
 	os.WriteFile(filepath.Join(stateDir, "last_hash"), []byte(hash), 0o600)
 	os.WriteFile(filepath.Join(stateDir, "last_sent"), []byte(strconv.FormatInt(time.Now().Unix(), 10)), 0o600)
@@ -192,7 +192,7 @@ func usage() {
   sudo bongsu install [옵션]          이 서버에 설치
       --server https://...  --token XXX  수집 서버로 보내기
       --output-dir DIR                   수집 서버 없이 파일로만 저장 (기본 /var/lib/bongsu/reports)
-      --with-docker                      도커 이미지 이름도 수집 (docker 그룹 권한 = root와 같은 권한)
+      --with-docker                      도커 컨테이너 안 패키지도 점검 (파일 읽기 권한만, docker 그룹 안 씀)
       --no-schedule                      주기 실행 등록 안 함
   sudo bongsu uninstall              설치한 것을 모두 지움
   bongsu version

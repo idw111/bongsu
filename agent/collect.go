@@ -8,8 +8,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"runtime"
@@ -19,7 +17,7 @@ import (
 )
 
 type Package struct {
-	Type    string `json:"type"` // deb | rpm | apk
+	Type    string `json:"type"` // deb | rpm | apk | npm | pypi
 	Name    string `json:"name"`
 	Version string `json:"version"`
 	Source  string `json:"source,omitempty"`
@@ -31,15 +29,22 @@ type Image struct {
 }
 
 type Container struct {
-	Image string `json:"image"`
+	ID       string    `json:"id"`
+	Name     string    `json:"name"`
+	Image    string    `json:"image"`
+	ImageID  string    `json:"imageId,omitempty"`
+	State    string    `json:"state"`
+	OS       *OSInfo   `json:"os,omitempty"`
+	Packages []Package `json:"packages"`
+	Note     string    `json:"note,omitempty"`
 }
 
 type OSInfo struct {
 	ID        string `json:"id"`
 	VersionID string `json:"versionId"`
 	Pretty    string `json:"pretty"`
-	Kernel    string `json:"kernel"`
-	Arch      string `json:"arch"`
+	Kernel    string `json:"kernel,omitempty"`
+	Arch      string `json:"arch,omitempty"`
 }
 
 type Report struct {
@@ -159,60 +164,6 @@ func collectPackages() []Package {
 	return pkgs
 }
 
-// 도커: CLI 없이 도커 소켓 API로 이미지·컨테이너 이름만 읽습니다 (설정에서 켰을 때만).
-func collectDocker(sock string) ([]Image, []Container, string) {
-	if _, err := os.Stat(sock); err != nil {
-		return nil, nil, "도커 소켓이 없어 도커 점검을 건너뜀"
-	}
-	cl := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{
-		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
-		},
-	}}
-	var imgs []struct {
-		ID       string   `json:"Id"`
-		RepoTags []string `json:"RepoTags"`
-	}
-	var ctrs []struct {
-		Image string `json:"Image"`
-	}
-	if err := getJSON(cl, "http://docker/images/json", &imgs); err != nil {
-		return nil, nil, "도커 소켓에 접근하지 못함 (docker 그룹 권한 필요): " + err.Error()
-	}
-	_ = getJSON(cl, "http://docker/containers/json", &ctrs)
-	var outI []Image
-	for _, im := range imgs {
-		for _, t := range im.RepoTags {
-			if !strings.Contains(t, "<none>") {
-				outI = append(outI, Image{Ref: t, ID: im.ID})
-			}
-		}
-	}
-	var outC []Container
-	for _, c := range ctrs {
-		outC = append(outC, Container{Image: c.Image})
-	}
-	sort.Slice(outI, func(i, j int) bool { return outI[i].Ref < outI[j].Ref })
-	sort.Slice(outC, func(i, j int) bool { return outC[i].Image < outC[j].Image })
-	return outI, outC, ""
-}
-
-func getJSON(cl *http.Client, url string, v any) error {
-	res, err := cl.Get(url)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return &httpErr{res.StatusCode}
-	}
-	return json.NewDecoder(res.Body).Decode(v)
-}
-
-type httpErr struct{ code int }
-
-func (e *httpErr) Error() string { return "HTTP " + http.StatusText(e.code) }
-
 func collect(cfg Config) Report {
 	osr := readOSRelease()
 	host, _ := os.Hostname()
@@ -226,7 +177,7 @@ func collect(cfg Config) Report {
 		r.Notes = append(r.Notes, "패키지 관리자(dpkg/rpm/apk)를 찾지 못함")
 	}
 	if cfg.SendDocker {
-		imgs, ctrs, note := collectDocker(cfg.DockerSocket)
+		imgs, ctrs, note := collectContainers(cfg.DockerRoot)
 		if imgs != nil {
 			r.Images = imgs
 		}

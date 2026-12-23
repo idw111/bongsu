@@ -7,7 +7,7 @@ package main
 //          /var/lib/bongsu/             상태와 (파일 모드일 때) 리포트
 //   주기   systemd: /etc/systemd/system/bongsu.service, bongsu.timer (1시간마다 확인)
 //          systemd가 없으면 /etc/cron.d/bongsu
-//   선택   --with-docker: bongsu 계정을 docker 그룹에 추가
+//   선택   --with-docker: 서비스에 파일 읽기 권한(CAP_DAC_READ_SEARCH)만 추가. docker 그룹은 쓰지 않음
 
 import (
 	"errors"
@@ -43,6 +43,8 @@ NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=/var/lib/bongsu %s
 ProtectHome=yes
+# 읽을 필요 없는 민감한 파일은 아예 보이지 않게
+InaccessiblePaths=-/etc/shadow -/etc/gshadow -/etc/sudoers -/etc/sudoers.d -/etc/ssh
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes
@@ -50,10 +52,12 @@ ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictSUIDSGID=yes
 LockPersonality=yes
-CapabilityBoundingSet=
+# --with-docker 일 때만 CAP_DAC_READ_SEARCH(파일 읽기) 하나를 줌. 쓰기·실행 권한은 없음
+CapabilityBoundingSet=%s
+AmbientCapabilities=%s
 # 자원 제한: 서비스에 영향 주지 않도록
 CPUQuota=10%%
-MemoryMax=64M
+MemoryMax=%s
 Nice=10
 IOSchedulingClass=idle
 `
@@ -86,7 +90,7 @@ func cmdInstall(args []string) error {
 	server := fs.String("server", "", "수집 서버 주소 (https://...)")
 	token := fs.String("token", "", "등록 토큰")
 	outDir := fs.String("output-dir", "", "파일로만 저장할 폴더")
-	withDocker := fs.Bool("with-docker", false, "도커 이미지 이름도 수집")
+	withDocker := fs.Bool("with-docker", false, "도커 컨테이너 안 패키지도 점검")
 	noSchedule := fs.Bool("no-schedule", false, "주기 실행 등록 안 함")
 	fs.Parse(args)
 
@@ -181,14 +185,12 @@ func cmdInstall(args []string) error {
 	}
 	fmt.Fprintln(os.Stderr, "설정:", confPath)
 
-	// 4) 도커 (선택)
+	// 4) 도커 (선택): docker 그룹에 넣지 않음. 컨테이너 파일은 systemd가 준 읽기 권한으로만 읽음
 	if *withDocker {
-		if err := sh("usermod", "-aG", "docker", agentUser); err != nil {
-			if err2 := sh("addgroup", agentUser, "docker"); err2 != nil {
-				return fmt.Errorf("docker 그룹 추가 실패 (docker 그룹이 있는지 확인하세요): %w", err)
-			}
+		run("gpasswd", "-d", agentUser, "docker") // 예전 버전이 넣었던 docker 그룹에서 빼기 (없으면 무시)
+		if !hasSystemd() || *noSchedule {
+			fmt.Fprintln(os.Stderr, "주의: 컨테이너 점검은 systemd 서비스로 실행할 때만 됩니다 (읽기 권한을 systemd가 줌).")
 		}
-		fmt.Fprintln(os.Stderr, "주의: bongsu 계정을 docker 그룹에 넣었습니다. docker 그룹은 root와 같은 권한입니다.")
 	}
 
 	// 5) 주기 실행
@@ -200,10 +202,11 @@ func cmdInstall(args []string) error {
 		if *outDir != "" && !strings.HasPrefix(*outDir, "/var/lib/bongsu") {
 			extra = *outDir
 		}
+		caps, mem := "", "64M"
 		if *withDocker {
-			extra += " -/run/docker.sock"
+			caps, mem = "CAP_DAC_READ_SEARCH", "160M"
 		}
-		if err := os.WriteFile(unitDir+"/bongsu.service", []byte(fmt.Sprintf(serviceUnit, extra)), 0o644); err != nil {
+		if err := os.WriteFile(unitDir+"/bongsu.service", []byte(fmt.Sprintf(serviceUnit, extra, caps, caps, mem)), 0o644); err != nil {
 			return err
 		}
 		if err := os.WriteFile(unitDir+"/bongsu.timer", []byte(timerUnit), 0o644); err != nil {
@@ -223,7 +226,11 @@ func cmdInstall(args []string) error {
 	default:
 		fmt.Fprintln(os.Stderr, "systemd와 cron을 찾지 못해 주기 실행을 등록하지 않았습니다. 직접 'bongsu run'을 예약하세요.")
 	}
-	fmt.Fprintln(os.Stderr, "설치 완료. 보낼 내용 확인: bongsu show  / 지금 한 번 실행: sudo -u bongsu bongsu run --force")
+	now := "sudo -u bongsu bongsu run --force"
+	if hasSystemd() && !*noSchedule {
+		now = "sudo systemctl start bongsu.service"
+	}
+	fmt.Fprintln(os.Stderr, "설치 완료. 보낼 내용 확인: sudo bongsu show  / 지금 한 번 실행: "+now)
 	return nil
 }
 
